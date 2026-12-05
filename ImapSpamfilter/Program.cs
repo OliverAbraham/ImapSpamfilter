@@ -88,7 +88,7 @@ public class Program
             """)]
         public string NlogConfigurationFile { get; set; } = "";
 
-	    [Option('n', "statefile", Default = "state.json", Required = false, HelpText = 
+	    [Option('n', "statefile", Default = "/Config/state.json", Required = false, HelpText = 
 	        """
 	        File that contains the current program stare (full path and filename).
 	        """)]
@@ -110,6 +110,7 @@ public class Program
     public class StateFile
     {
         public List<Spamfilter.Blocking> BlockedSenders { get; set; }
+        public List<string> ProcessedEmails { get; set; }
 
         public StateFile()
         {
@@ -228,6 +229,15 @@ public class Program
         {
             F.Logger.Error($"Error with the imap server: {ex}");
         }
+
+        try
+        {
+            F.SaveStateFile(F.CommandLineArguments.StateFile);
+        }
+        catch (Exception ex) 
+        {
+            F.Logger.Error($"Error saving State file '{F.CommandLineArguments.StateFile}': {ex}");
+        }
     }
 
     private static void LoadConfigFileAndProcessRules()
@@ -242,7 +252,15 @@ public class Program
         {
             _spamfilter = new Spamfilter()
                 .UseLogger(F.Logger.Error, F.Logger.Warn, F.Logger.Info, F.Logger.Debug);
+
+            if (F.State.BlockedSenders == null)
+                F.State.BlockedSenders = new List<Spamfilter.Blocking>();
+
+            if (F.State.ProcessedEmails == null)
+                F.State.ProcessedEmails = new List<string>();
+
             _spamfilter.BlockedSenders = F.State.BlockedSenders;
+            _spamfilter.ProcessedEmails = F.State.ProcessedEmails;
         }
 
 
@@ -263,7 +281,6 @@ public class Program
             _spamfilterConfigFileLastWriteTime = currentWriteTime;
 
             _spamfilter?.InitSpamhausResolver();
-            _spamfilter?.ForgetAlreadyProcessedEmails();
 
             if (_thisIsTheFirstTime)
                 _spamfilter?.Configuration.LogOptions(F.Logger.Debug);

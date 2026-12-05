@@ -69,6 +69,7 @@ public class Spamfilter
     }
 
     public List<Blocking> BlockedSenders { get; set; } = new();
+    public List<string> ProcessedEmails { get; set; } = new();
     #endregion
 
 
@@ -88,8 +89,6 @@ public class Spamfilter
         }
     }
 
-    private MemoryCache              _alreadyCheckedEmails = new MemoryCache(new MemoryCacheOptions() { SizeLimit = 1 });
-    private MemoryCacheEntryOptions  _cacheEntryOptions    = new MemoryCacheEntryOptions();
     private Action<string>           _errorLogger          = delegate(string message){};
     private Action<string>           _warningLogger        = delegate(string message){};
     private Action<string>           _infoLogger           = delegate(string message){};
@@ -103,7 +102,6 @@ public class Spamfilter
     #region ------------- Init ----------------------------------------------------------------
     public Spamfilter()
     {
-        InitCache();
     }
     #endregion
 
@@ -155,7 +153,7 @@ public class Spamfilter
 
     public void ForgetAlreadyProcessedEmails()
     {
-        InitCache();
+        ProcessedEmails.Clear();
     }
     #endregion
 
@@ -208,14 +206,19 @@ public class Spamfilter
 
     private void CheckAllEmails(List<Message> emails, AccountDTO dto)
     {
+        var count = 0;
+
         foreach (var email in emails)
-            CheckEmail(email, dto);
+            count += CheckEmail(email, dto);
+
+        if (count == 0)
+            _debugLogger("no unprocessed emails");
     }
 
-    private void CheckEmail(Message email, AccountDTO dto)
+    private int CheckEmail(Message email, AccountDTO dto)
     {
         if (WeAlreadyCheckedThis(email, Configuration.ReCheckEveryUnreadMessage))
-            return;
+            return 0;
 
         foreach (var rule in dto.Account.Rules)
         {
@@ -227,6 +230,7 @@ public class Spamfilter
                 break;
             }
         }
+        return 1;
     }
 
     private bool CheckRule(Rule rule, Message email, AccountDTO dto)
@@ -475,15 +479,11 @@ public class Spamfilter
         else
             return null; 
     }
+    #endregion
 
-    private void InitCache()
-    {
-        _alreadyCheckedEmails = new MemoryCache(new MemoryCacheOptions() { SizeLimit = 10_000 });
-        _cacheEntryOptions = new MemoryCacheEntryOptions()
-            .SetSize(1)
-            .SetSlidingExpiration(TimeSpan.FromDays(1));
-    }
 
+
+    #region ------------- Cache of already checked Emails -----------------------------------------
     private bool WeAlreadyCheckedThis(Message email, bool recheckEveryUnreadMessage)
     {
         // Firstly we check if we've already processed this message
@@ -493,9 +493,12 @@ public class Spamfilter
             // In case the imap server doesn't give us an id, we take the date.
             var id = email.Msg.MessageId ?? email.Msg.Date.ToLocalTime().ToString(); 
 
-            if (_alreadyCheckedEmails.TryGetValue(id, out object element))
+            if (ProcessedEmails.Contains(id))
                 return true;
-            _alreadyCheckedEmails.Set(id, "", _cacheEntryOptions);
+            ProcessedEmails.Add(id);
+
+            while (ProcessedEmails.Count > 10000)
+                ProcessedEmails.RemoveAt(0);
         }
         return false;
     }
