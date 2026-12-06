@@ -3,6 +3,7 @@ using Abraham.ProgramSettingsManager;
 using CommandLine;
 using NLog;
 using Abraham.MailRuleEngine;
+using Newtonsoft.Json;
 
 namespace ImapSpamfilter;
 
@@ -237,6 +238,38 @@ public class Program
         catch (Exception ex) 
         {
             F.Logger.Error($"Error saving State file '{F.CommandLineArguments.StateFile}': {ex}");
+        }
+
+        try
+        {
+            WriteBackNewEntriesToJsonFile(_spamfilter.Configuration, F.Config.SpamfilterRules);
+        }
+        catch (Exception ex) 
+        {
+            F.Logger.Error($"Error saving Configuration file '{_spamfilter.Configuration}': {ex}");
+        }
+    }
+
+    private static void WriteBackNewEntriesToJsonFile(Abraham.MailRuleEngine.Configuration configuration, string filename)
+    {
+        File.Copy(filename, filename + DateTime.Now.ToString("yyyy-MM-dd-HH-mm-ss") + ".bak", overwrite:true);
+
+        var fileContents = File.ReadAllText(filename);
+
+        var pos = fileContents.IndexOf("SenderBlacklist:");
+        if (pos > 0)
+        {
+            var pos2 = fileContents.IndexOf('[', pos);
+            if (pos2 > pos)
+            {
+                var pos3 = fileContents.IndexOf(']', pos2);
+                if (pos3 > pos2)
+                {
+                    var newList = JsonConvert.SerializeObject(configuration.GeneralSpamfilterSettings.SenderBlacklist, Formatting.Indented);
+                    fileContents = fileContents.Substring(0, pos2) + newList + fileContents.Substring(pos3 + 1);
+                    File.WriteAllText(filename, fileContents);
+                }   
+            }
         }
     }
 

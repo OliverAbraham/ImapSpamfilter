@@ -32,6 +32,7 @@ public class MailAccount
 	public string             SmtpUsername                                { get; set; } = "";
 	public string             SmtpPassword                                { get; set; } = "";
     public string             InboxFolderName                             { get; set; } = "";
+    public string             JunkFolderName                              { get; set; } = "";
     public List<Rule>         Rules                                       { get; set; } = new List<Rule>();
 }
 

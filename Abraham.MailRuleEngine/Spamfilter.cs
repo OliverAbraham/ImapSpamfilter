@@ -8,6 +8,7 @@ using Newtonsoft.Json;
 using Org.BouncyCastle.Crypto.Digests;
 using System.Data;
 using System.Net;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Security.Principal;
 using System.Text;
@@ -77,10 +78,13 @@ public class Spamfilter
     #region ------------- Fields --------------------------------------------------------------
     internal class AccountDTO
     {
-        public MailAccount        Account     { get; init; }
-        public IImapClient        Client      { get; init; }
-        public List<IMailFolder>? Folders     { get; set; } = null;
-        public IMailFolder?       InboxFolder { get; set; } = null;
+        public MailAccount        Account                    { get; init; }
+        public IImapClient        Client                     { get; init; }
+        public List<IMailFolder>? Folders                    { get; set; } = null;
+        public IMailFolder?       InboxFolder                { get; set; } = null;
+        public IMailFolder?       JunkFolder                 { get; set; } = null;
+        public IMailFolder?       JunkFolderBlockSenderName  { get; set; } = null;
+        public IMailFolder?       JunkFolderBlockSenderEmail { get; set; } = null;
 
         public AccountDTO(MailAccount account, IImapClient client)
         {
@@ -182,16 +186,9 @@ public class Spamfilter
             if (dto.Client is null)
                 throw new Exception("cannot open postbox");
 
-            if (dto.InboxFolder is null)
-                return;
-            var emails = dto.Client.GetUnreadMessagesFromFolder(dto.InboxFolder).ToList();
-            if (!emails.Any())
-            {
-                _debugLogger("no new emails");
-                return;
-            }
-
-            CheckAllEmails(emails, dto);
+            ReadInstructionFolder(dto, dto.JunkFolderBlockSenderEmail, "domain");
+            ReadInstructionFolder(dto, dto.JunkFolderBlockSenderName , "name");
+            ReadInbox(dto);
         }
         catch (Exception ex)
         {
@@ -202,6 +199,49 @@ public class Spamfilter
             if (dto is not null && dto.Client is not null)
                 ClosePostbox(dto.Client);
         }
+    }
+
+    private void ReadInstructionFolder(AccountDTO? dto, IMailFolder? folder, string whatToBlock)
+    {
+        if (folder is null)
+            return;
+        var emails = dto.Client.GetUnreadMessagesFromFolder(folder).ToList();
+        if (!emails.Any())
+        {
+            _debugLogger($"no instructions in folder '{folder?.Name}'");
+            return;
+        }
+
+        foreach (var email in emails)
+        {
+            var from = (MimeKit.MailboxAddress)(email?.Msg?.From?.First());
+            var selector = (whatToBlock == "domain") ? from.Domain : from.Name;
+            if (string.IsNullOrWhiteSpace(selector))
+                continue;
+            _infoLogger($"Found instruction: In future, block senders by {whatToBlock} '{selector}'");
+
+            if (!Configuration.GeneralSpamfilterSettings.SenderBlacklist.Contains(selector))
+                Configuration.GeneralSpamfilterSettings.SenderBlacklist = Configuration.GeneralSpamfilterSettings.SenderBlacklist.Append(selector).ToArray();
+
+            if (whatToBlock == "domain")
+                dto.Client.MarkAsRead(email, dto.JunkFolderBlockSenderEmail);
+            else
+                dto.Client.MarkAsRead(email, dto.JunkFolderBlockSenderName);
+        }
+    }
+
+    private void ReadInbox(AccountDTO? dto)
+    {
+        if (dto.InboxFolder is null)
+            return;
+        var emails = dto.Client.GetUnreadMessagesFromFolder(dto.InboxFolder).ToList();
+        if (!emails.Any())
+        {
+            _debugLogger("no new emails");
+            return;
+        }
+
+        CheckAllEmails(emails, dto);
     }
 
     private void CheckAllEmails(List<Message> emails, AccountDTO dto)
@@ -703,6 +743,65 @@ public class Spamfilter
         catch (Exception) 
         {
             _errorLogger(FormatErrorMessage(account.InboxFolderName, dto.Folders));
+            throw;
+        }
+
+        try
+        {
+            dto.JunkFolder = dto.Client?.GetFolderByName(dto.Folders, account.JunkFolderName);
+            if (dto.JunkFolder is null)
+                throw new Exception(FormatErrorMessage(account.JunkFolderName, dto.Folders));
+        }
+        catch (Exception) 
+        {
+            _errorLogger(FormatErrorMessage(account.JunkFolderName, dto.Folders));
+            throw;
+        }
+
+
+
+        var name = account.JunkFolderName + "\\" + "BlockSenderName";
+        try
+        {
+            try
+            {
+                dto.JunkFolderBlockSenderName = GetFolderByNameIncludingSubfolders(new FilterAction(){ Folder = name }, dto);
+                if (dto.JunkFolderBlockSenderName is null)
+                    dto.Client?.CreateFolder(name);
+            }
+            catch (Exception ex)
+            {
+                dto.Client?.CreateFolder(name);
+            }
+            if (dto.JunkFolderBlockSenderName is null)
+                throw new Exception(FormatErrorMessage(name, dto.Folders));
+        }
+        catch (Exception ex) 
+        {
+            _errorLogger(FormatErrorMessage(name, dto.Folders));
+            throw;
+        }
+
+
+        name = account.JunkFolderName + "\\" + "BlockSenderEmail";
+        try
+        {
+            try
+            {
+                dto.JunkFolderBlockSenderEmail = GetFolderByNameIncludingSubfolders(new FilterAction(){ Folder = name }, dto);
+                if (dto.JunkFolderBlockSenderEmail is null)
+                    dto.Client?.CreateFolder(name);
+            }
+            catch (Exception ex)
+            {
+                dto.Client?.CreateFolder(name);
+            }
+            if (dto.JunkFolderBlockSenderEmail is null)
+                throw new Exception(FormatErrorMessage(name, dto.Folders));
+        }
+        catch (Exception ex) 
+        {
+            _errorLogger(FormatErrorMessage(name, dto.Folders));
             throw;
         }
 

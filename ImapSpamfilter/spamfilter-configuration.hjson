@@ -13,6 +13,7 @@
 		SmtpUsername                    : "ENTER_YOUR_ACCOUNT_HERE____TYPICALLY_YOUR_EMAIL_ADDRESS",
 		SmtpPassword                    : "ENTER_YOUR_MAILBOX_PASSWORD_HERE",
 		InboxFolderName                 : "inbox",
+		JunkFolderName                  : "junk",
 		Rules: [
 		{                             
 			Name              			: "Spamcheck",
