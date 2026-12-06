@@ -13,6 +13,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 
 [assembly: InternalsVisibleTo("Abraham.MailRuleEngine.Tests")]
 
@@ -611,6 +612,11 @@ public class Spamfilter
         }
     }
 
+    private static IMailFolder GetFolderByNameIncludingSubfolders(string name, AccountDTO dto)
+    {
+        return GetFolderByNameIncludingSubfolders(new FilterAction(){ Folder = name }, dto);
+    }
+
     private static IMailFolder GetFolderByNameIncludingSubfolders(FilterAction action, AccountDTO dto)
     {
         var folderNames = action.Folder.Split('\\', StringSplitOptions.RemoveEmptyEntries);
@@ -700,6 +706,20 @@ public class Spamfilter
     #region ------------- IMAP postbox ------------------------------------------------------------
     private AccountDTO OpenPostbox(MailAccount account)
     {
+        AccountDTO dto = OpenConnectionToPostbox(account);
+
+        ReadAllFolders(account, dto);
+
+        dto.InboxFolder                = GetFolderByName(account, dto, account.InboxFolderName);
+        dto.JunkFolder                 = GetFolderByName(account, dto, account.JunkFolderName);
+        dto.JunkFolderBlockSenderName  = GetFolderByNameAndCreateItIfNotExists(account, dto, account.JunkFolderName + "\\" + "BlockSenderName");
+        dto.JunkFolderBlockSenderEmail = GetFolderByNameAndCreateItIfNotExists(account, dto, account.JunkFolderName + "\\" + "BlockSenderEmail");
+
+        return dto;
+    }
+
+    private AccountDTO OpenConnectionToPostbox(MailAccount account)
+    {
         AccountDTO? dto = null;
         try
         {
@@ -716,96 +736,84 @@ public class Spamfilter
             }
             dto = new AccountDTO(account, client);
         }
-        catch (Exception ex) 
+        catch (Exception ex)
         {
             _errorLogger($"Error opening the connection to postbox {account.ImapServer}. More Info: {ex}");
             throw;
         }
 
+        return dto;
+    }
+
+    private void ReadAllFolders(MailAccount account, AccountDTO dto)
+    {
         try
         {
             dto.Folders = dto.Client?.GetAllFolders()?.ToList();
             if (dto.Folders is null)
                 throw new Exception();
         }
-        catch (Exception ex) 
+        catch (Exception ex)
         {
             _errorLogger($"Error opening the connection to postbox {account.ImapServer}. More Info: {ex}");
             throw;
         }
+    }
 
+    private IMailFolder? GetFolderByName(MailAccount account, AccountDTO dto, string name)
+    {
+        IMailFolder? folder = null;
         try
         {
-            dto.InboxFolder = dto.Client?.GetFolderByName(dto.Folders, account.InboxFolderName);
-            if (dto.InboxFolder is null)
-                throw new Exception(FormatErrorMessage(account.InboxFolderName, dto.Folders));
+            folder = dto.Client?.GetFolderByName(dto.Folders, name);
+            if (folder is null)
+                throw new Exception(FormatErrorMessage(name, dto.Folders));
         }
-        catch (Exception) 
+        catch (Exception)
         {
-            _errorLogger(FormatErrorMessage(account.InboxFolderName, dto.Folders));
+            _errorLogger(FormatErrorMessage(name, dto.Folders));
             throw;
         }
+        return folder;
+    }
 
+    private IMailFolder? GetFolderByNameAndCreateItIfNotExists(MailAccount account, AccountDTO dto, string name)
+    {
+        IMailFolder? folder = null;
         try
         {
-            dto.JunkFolder = dto.Client?.GetFolderByName(dto.Folders, account.JunkFolderName);
-            if (dto.JunkFolder is null)
-                throw new Exception(FormatErrorMessage(account.JunkFolderName, dto.Folders));
-        }
-        catch (Exception) 
-        {
-            _errorLogger(FormatErrorMessage(account.JunkFolderName, dto.Folders));
-            throw;
-        }
-
-
-
-        var name = account.JunkFolderName + "\\" + "BlockSenderName";
-        try
-        {
+            var folderCreated = false;
             try
             {
-                dto.JunkFolderBlockSenderName = GetFolderByNameIncludingSubfolders(new FilterAction(){ Folder = name }, dto);
-                if (dto.JunkFolderBlockSenderName is null)
+                folder = GetFolderByNameIncludingSubfolders(name, dto);
+                if (folder is null)
+                {
                     dto.Client?.CreateFolder(name);
+                    folderCreated = true;
+                }
             }
             catch (Exception ex)
             {
                 dto.Client?.CreateFolder(name);
+                folderCreated = true;
             }
-            if (dto.JunkFolderBlockSenderName is null)
-                throw new Exception(FormatErrorMessage(name, dto.Folders));
+
+            if (folderCreated)
+            {
+                dto.Folders = dto.Client?.GetAllFolders()?.ToList();
+                folder = GetFolderByNameIncludingSubfolders(name, dto);
+
+                if (folder is null)
+                    throw new Exception(FormatErrorMessage(name, dto.Folders));
+            }
         }
-        catch (Exception ex) 
+        catch (Exception ex)
         {
             _errorLogger(FormatErrorMessage(name, dto.Folders));
             throw;
         }
 
-
-        name = account.JunkFolderName + "\\" + "BlockSenderEmail";
-        try
-        {
-            try
-            {
-                dto.JunkFolderBlockSenderEmail = GetFolderByNameIncludingSubfolders(new FilterAction(){ Folder = name }, dto);
-                if (dto.JunkFolderBlockSenderEmail is null)
-                    dto.Client?.CreateFolder(name);
-            }
-            catch (Exception ex)
-            {
-                dto.Client?.CreateFolder(name);
-            }
-            if (dto.JunkFolderBlockSenderEmail is null)
-                throw new Exception(FormatErrorMessage(name, dto.Folders));
-        }
-        catch (Exception ex) 
-        {
-            _errorLogger(FormatErrorMessage(name, dto.Folders));
-            throw;
-        }
-
-        return dto;
+        return folder;
     }
 
     private static string FormatErrorMessage(string name, List<IMailFolder> folders)

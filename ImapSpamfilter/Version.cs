@@ -1,1 +1,1 @@
-﻿namespace AppVersion { public static class Version{ public const string VERSION = "2026-12-05c"; } }
+﻿namespace AppVersion { public static class Version{ public const string VERSION = "2026-12-06"; } }

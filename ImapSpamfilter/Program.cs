@@ -1,9 +1,10 @@
 ﻿using Abraham.HomenetFramework;
+using Abraham.MailRuleEngine;
 using Abraham.ProgramSettingsManager;
 using CommandLine;
-using NLog;
-using Abraham.MailRuleEngine;
+using Microsoft.Extensions.Configuration;
 using Newtonsoft.Json;
+using NLog;
 
 namespace ImapSpamfilter;
 
@@ -222,6 +223,8 @@ public class Program
     #region ------------- Domain logic --------------------------------------------------------
     private static void ProcessRulesPeriodically()
     {
+        var senderBlacklistEntryCountBefore = _spamfilter?.Configuration?.GeneralSpamfilterSettings?.SenderBlacklist.Count() ?? 0;
+
         try
         {
             LoadConfigFileAndProcessRules();
@@ -230,6 +233,9 @@ public class Program
         {
             F.Logger.Error($"Error with the imap server: {ex}");
         }
+
+        var senderBlacklistEntryCountAfter = _spamfilter?.Configuration?.GeneralSpamfilterSettings?.SenderBlacklist.Count() ?? 0;
+
 
         try
         {
@@ -240,19 +246,26 @@ public class Program
             F.Logger.Error($"Error saving State file '{F.CommandLineArguments.StateFile}': {ex}");
         }
 
-        try
+
+        if (senderBlacklistEntryCountBefore != senderBlacklistEntryCountAfter)
         {
-            WriteBackNewEntriesToJsonFile(_spamfilter.Configuration, F.Config.SpamfilterRules);
-        }
-        catch (Exception ex) 
-        {
-            F.Logger.Error($"Error saving Configuration file '{_spamfilter.Configuration}': {ex}");
+            F.Logger.Debug($"Sender blacklist changed. Before: {senderBlacklistEntryCountBefore}, After: {senderBlacklistEntryCountAfter} items. Saving data.");
+            try
+            {
+                WriteBackNewEntriesToJsonFile(_spamfilter.Configuration, F.Config.SpamfilterRules);
+            }
+            catch (Exception ex) 
+            {
+                F.Logger.Error($"Error saving Configuration file '{_spamfilter.Configuration}': {ex}");
+            }
+            F.Logger.Info($"Sender blacklist changed. Before: {senderBlacklistEntryCountBefore}, After: {senderBlacklistEntryCountAfter} items. Data saved.");
         }
     }
 
     private static void WriteBackNewEntriesToJsonFile(Abraham.MailRuleEngine.Configuration configuration, string filename)
     {
-        File.Copy(filename, filename + DateTime.Now.ToString("yyyy-MM-dd-HH-mm-ss") + ".bak", overwrite:true);
+        var backupFileName = filename + DateTime.Now.ToString("yyyy-MM-dd-HH-mm-ss") + ".bak";
+        File.Copy(filename, backupFileName, overwrite:true);
 
         var fileContents = File.ReadAllText(filename);
 
